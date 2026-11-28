@@ -313,3 +313,85 @@ final class ComponentaStalledWriteFixture
         return false;
     }
 }
+
+
+it('translates metadata warnings without writing and restores the caller handler', function (): void {
+    $scheme = 'componentatestmetadatadiagnostic';
+    expect(stream_wrapper_register($scheme, ComponentaMetadataDiagnosticFixture::class))->toBeTrue();
+    ComponentaMetadataDiagnosticFixture::$writes = 0;
+    $stream = fopen($scheme . '://fixture', 'wb');
+    $handler = static fn (): bool => true;
+    set_error_handler($handler);
+    try {
+        try {
+            ResourceStreamWriter::write($stream, 'data');
+            $this->fail('Expected a metadata diagnostic.');
+        } catch (ResourceStreamWriteException $error) {
+            expect($error->getPrevious())->toBeInstanceOf(ErrorException::class);
+        }
+        expect(ComponentaMetadataDiagnosticFixture::$writes)->toBe(0);
+        $previous = set_error_handler(static fn (): bool => true);
+        restore_error_handler();
+        expect($previous)->toBe($handler);
+        expect(is_resource($stream))->toBeTrue();
+    } finally {
+        restore_error_handler();
+        fclose($stream);
+        stream_wrapper_unregister($scheme);
+    }
+});
+
+final class ComponentaMetadataDiagnosticFixture
+{
+    public mixed $context;
+    public static int $writes = 0;
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
+    {
+        return true;
+    }
+
+    public function stream_write(string $bytes): int
+    {
+        ++self::$writes;
+        return strlen($bytes);
+    }
+
+    // Missing stream_eof deliberately exercises the diagnostic emitted by
+    // PHP's stream_get_meta_data(), rather than a mocked PHP function.
+}
+
+it('preserves native large binary strings and all data beyond the written range', function (): void {
+    $content = str_repeat("\0\xffabc", 240000);
+    $stream = fopen('php://memory', 'w+b');
+    try {
+        fwrite($stream, 'prefix' . str_repeat('z', strlen($content)) . 'suffix');
+        fseek($stream, 6);
+        ResourceStreamWriter::write($stream, $content);
+        expect(ftell($stream))->toBe(6 + strlen($content));
+        rewind($stream);
+        expect(stream_get_contents($stream))->toBe('prefix' . $content . 'suffix');
+    } finally {
+        fclose($stream);
+    }
+});
+
+it('never leaves its native diagnostic handler installed while advancing a producer', function (): void {
+    $stream = fopen('php://memory', 'w+b');
+    $handler = static fn (): bool => true;
+    set_error_handler($handler);
+    try {
+        ResourceStreamWriter::writeChunks($stream, (static function () use ($handler): Generator {
+            yield 'first';
+            $previous = set_error_handler(static fn (): bool => true);
+            restore_error_handler();
+            expect($previous)->toBe($handler);
+            yield 'second';
+        })());
+        rewind($stream);
+        expect(stream_get_contents($stream))->toBe('firstsecond');
+    } finally {
+        restore_error_handler();
+        fclose($stream);
+    }
+});

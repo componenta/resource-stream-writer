@@ -26,8 +26,8 @@ final class ResourceStreamWriter
     public static function write(mixed $stream, string $content): void
     {
         // @phpstan-ignore staticMethod.alreadyNarrowedType (resource PHPDoc is not a runtime type)
-        self::validate($stream);
-        self::writeBytes($stream, $content);
+        $direct = self::validate($stream);
+        self::writeBytes($stream, $content, $direct);
     }
 
     /**
@@ -44,7 +44,7 @@ final class ResourceStreamWriter
             throw new InvalidArgumentException('Maximum bytes must be nonnegative.');
         }
         // @phpstan-ignore staticMethod.alreadyNarrowedType (resource PHPDoc is not a runtime type)
-        self::validate($stream);
+        $direct = self::validate($stream);
         $remaining = $maxBytes;
         foreach ($chunks as $chunk) {
             // PHPDoc generics are not enforced on incoming iterables.
@@ -56,7 +56,7 @@ final class ResourceStreamWriter
             if ($maxBytes !== null && $remaining !== null && $size > $remaining) {
                 throw new ResourceStreamWriteLimitException($maxBytes);
             }
-            self::writeBytes($stream, $chunk);
+            self::writeBytes($stream, $chunk, $direct);
             if ($remaining !== null) {
                 $remaining -= $size;
             }
@@ -64,7 +64,7 @@ final class ResourceStreamWriter
     }
 
     /** @phpstan-assert resource $stream */
-    private static function validate(mixed $stream): void
+    private static function validate(mixed $stream): bool
     {
         if (!is_resource($stream) || !in_array(get_resource_type($stream), ['stream', 'persistent stream'], true)) {
             throw new ResourceStreamWriteException('Expected an open PHP stream resource.');
@@ -73,43 +73,76 @@ final class ResourceStreamWriter
             || !function_exists('set_error_handler') || !function_exists('restore_error_handler')) {
             throw new ResourceStreamWriteException('Native stream writing is unavailable.');
         }
-        $mode = stream_get_meta_data($stream)['mode'];
-        if (strpbrk($mode, 'waxc+') === false) {
+        self::installWarningHandler();
+        try {
+            $metadata = stream_get_meta_data($stream);
+        } catch (ErrorException $error) {
+            throw new ResourceStreamWriteException('Unable to inspect stream metadata.', previous: $error);
+        } finally {
+            restore_error_handler();
+        }
+
+        if (!is_resource($stream) || strpbrk($metadata['mode'], 'waxc+') === false) {
             throw new ResourceStreamWriteException('Stream is not writable.');
+        }
+
+        // Native file and memory streams can accept an existing string without
+        // making a succession of intermediate PHP string copies. Other
+        // wrappers keep the bounded request size.
+        return in_array($metadata['stream_type'], ['STDIO', 'MEMORY', 'TEMP'], true);
+    }
+
+    /** @param resource $stream */
+    private static function writeBytes(mixed $stream, string $content, bool $direct): void
+    {
+        $length = strlen($content);
+        if ($length === 0) {
+            return;
+        }
+
+        self::installWarningHandler();
+        try {
+            // Try the already allocated string directly on native streams.
+            // After a short write, retry only bounded suffixes, avoiding
+            // quadratic copies when the stream accepts just a few bytes.
+            $offset = $direct ? self::writePart($stream, $content) : 0;
+            while ($offset < $length) {
+                $chunk = substr($content, $offset, self::CHUNK_SIZE);
+                $size = strlen($chunk);
+                $position = self::writePart($stream, $chunk);
+                while ($position < $size) {
+                    $position += self::writePart($stream, substr($chunk, $position));
+                }
+                $offset += $size;
+            }
+        } catch (ErrorException $error) {
+            throw new ResourceStreamWriteException('Unable to write to stream.', previous: $error);
+        } finally {
+            restore_error_handler();
         }
     }
 
     /** @param resource $stream */
-    private static function writeBytes(mixed $stream, string $content): void
+    private static function writePart(mixed $stream, string $content): int
     {
-        $length = strlen($content);
-        for ($offset = 0; $offset < $length;) {
-            $chunk = substr($content, $offset, self::CHUNK_SIZE);
-            $size = strlen($chunk);
-            for ($position = 0; $position < $size;) {
-                // Limit suffix allocations even when a stream accepts tiny writes.
-                set_error_handler(
-                    static function (int $severity, string $message, string $file, int $line): never {
-                        throw new ErrorException($message, 0, $severity, $file, $line);
-                    },
-                    E_WARNING | E_NOTICE,
-                );
-                try {
-                    if (!is_resource($stream) || !in_array(get_resource_type($stream), ['stream', 'persistent stream'], true)) {
-                        throw new ResourceStreamWriteException('Stream is no longer open.');
-                    }
-                    $written = fwrite($stream, $position === 0 ? $chunk : substr($chunk, $position));
-                } catch (ErrorException $error) {
-                    throw new ResourceStreamWriteException('Unable to write to stream.', previous: $error);
-                } finally {
-                    restore_error_handler();
-                }
-                if ($written === false || $written <= 0 || $written > $size - $position) {
-                    throw new ResourceStreamWriteException('Stream did not accept a valid positive byte count.');
-                }
-                $position += $written;
-            }
-            $offset += $size;
+        // The validated resource cannot change its type, but a custom wrapper
+        // can close it during a previous native write.
+        if (!is_resource($stream)) {
+            throw new ResourceStreamWriteException('Stream is no longer open.');
         }
+        $written = fwrite($stream, $content);
+        if ($written === false || $written <= 0 || $written > strlen($content)) {
+            throw new ResourceStreamWriteException('Stream did not accept a valid positive byte count.');
+        }
+        return $written;
+    }
+
+    private static function installWarningHandler(): void
+    {
+        static $handler = null;
+        $handler ??= static function (int $severity, string $message, string $file, int $line): never {
+            throw new ErrorException($message, 0, $severity, $file, $line);
+        };
+        set_error_handler($handler, E_WARNING | E_NOTICE);
     }
 }

@@ -34,7 +34,7 @@ try {
 
 `write(mixed $stream, string $content): void`
 
-Writes all content at the current position or according to native append mode. The stream must be an open, writable PHP stream resource; content is binary-safe and may be empty. Returns nothing on complete success. Throws `ResourceStreamWriteException` on invalid resource, native write failure or invalid/no progress. The stream remains open.
+Writes all content at the current position or according to native append mode. The stream must be an open, writable PHP stream resource; content is binary-safe and may be empty. Returns nothing on complete success. Throws `ResourceStreamWriteException` on invalid resource, metadata inspection or native write failure, or invalid/no progress. The stream remains open.
 
 ### writeChunks()
 
