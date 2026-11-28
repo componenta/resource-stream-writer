@@ -458,3 +458,58 @@ final class ComponentaNestedWriteFixture
         }
     }
 }
+
+
+it('preserves binary bytes across many variable short native writes', function (): void {
+    $scheme = 'componentatestadaptiveshortwrite';
+    expect(stream_wrapper_register($scheme, ComponentaAdaptiveShortWriteFixture::class))->toBeTrue();
+    $stream = fopen($scheme . '://fixture', 'wb');
+    try {
+        ComponentaAdaptiveShortWriteFixture::$data = '';
+        ComponentaAdaptiveShortWriteFixture::$calls = 0;
+        $payload = str_repeat("\0\xffabc", 15000);
+        ResourceStreamWriter::write($stream, $payload);
+        expect(ComponentaAdaptiveShortWriteFixture::$data)->toBe($payload);
+        expect(is_resource($stream))->toBeTrue();
+    } finally {
+        fclose($stream);
+        stream_wrapper_unregister($scheme);
+    }
+});
+
+final class ComponentaAdaptiveShortWriteFixture
+{
+    public mixed $context;
+    public static string $data = '';
+    public static int $calls = 0;
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
+    {
+        return true;
+    }
+
+    public function stream_eof(): bool
+    {
+        return false;
+    }
+
+    public function stream_write(string $bytes): int
+    {
+        // PHP internally retries a partial wrapper write. Stop only that
+        // native request after a positive prefix so the outer writer must
+        // continue with the remaining bytes.
+        ++self::$calls;
+        if (self::$calls % 2 === 0) {
+            return 0;
+        }
+        $limit = self::$calls < 1000 ? 17 : 4096;
+        $accepted = min(strlen($bytes), $limit);
+        self::$data .= substr($bytes, 0, $accepted);
+        // A complete wrapper write ends the current native request without
+        // a retry. Keep the fixture ready for the following request.
+        if ($accepted === strlen($bytes)) {
+            ++self::$calls;
+        }
+        return $accepted;
+    }
+}

@@ -127,18 +127,21 @@ final class ResourceStreamWriter
         }
 
         try {
-            // Try the already allocated string directly on native streams.
-            // After a short write, retry only bounded suffixes, avoiding
-            // quadratic copies when the stream accepts just a few bytes.
+            // Try the existing string directly on native streams. Adapt
+            // subsequent requests to observed progress, growing back to the
+            // bounded request size after a stream starts accepting more data.
             $offset = $direct ? self::writePart($stream, $content) : 0;
+            $request = $direct ? min(self::CHUNK_SIZE, $offset) : self::CHUNK_SIZE;
             while ($offset < $length) {
-                $chunk = substr($content, $offset, self::CHUNK_SIZE);
+                $chunk = substr($content, $offset, $request);
                 $size = strlen($chunk);
-                $position = self::writePart($stream, $chunk);
-                while ($position < $size) {
-                    $position += self::writePart($stream, substr($chunk, $position));
+                $written = self::writePart($stream, $chunk);
+                $offset += $written;
+                if ($written < $size) {
+                    $request = $written;
+                } elseif ($request < self::CHUNK_SIZE) {
+                    $request = min(self::CHUNK_SIZE, $request * 2);
                 }
-                $offset += $size;
             }
         } catch (ErrorException $error) {
             throw new ResourceStreamWriteException('Unable to write to stream.', previous: $error);
