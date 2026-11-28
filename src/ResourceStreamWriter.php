@@ -25,7 +25,6 @@ final class ResourceStreamWriter
      */
     public static function write(mixed $stream, string $content): void
     {
-        // @phpstan-ignore staticMethod.alreadyNarrowedType (resource PHPDoc is not a runtime type)
         $direct = self::validate($stream);
         self::writeBytes($stream, $content, $direct);
     }
@@ -43,7 +42,6 @@ final class ResourceStreamWriter
         if ($maxBytes !== null && $maxBytes < 0) {
             throw new InvalidArgumentException('Maximum bytes must be nonnegative.');
         }
-        // @phpstan-ignore staticMethod.alreadyNarrowedType (resource PHPDoc is not a runtime type)
         $direct = self::validate($stream);
         $remaining = $maxBytes;
         foreach ($chunks as $chunk) {
@@ -139,8 +137,7 @@ final class ResourceStreamWriter
 
     private static function installWarningHandler(): void
     {
-        static $handler = null;
-        $handler ??= static function (int $severity, string $message, string $file, int $line): never {
+        static $handler = static function (int $severity, string $message, string $file, int $line): never {
             throw new ErrorException($message, 0, $severity, $file, $line);
         };
         set_error_handler($handler, E_WARNING | E_NOTICE);
