@@ -1,0 +1,107 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Componenta\Stdlib;
+
+use Componenta\Stdlib\Exception\ResourceStreamWriteException;
+use Componenta\Stdlib\Exception\ResourceStreamWriteLimitException;
+use ErrorException;
+use InvalidArgumentException;
+
+/** Complete writes to caller-owned PHP stream resources. */
+final class ResourceStreamWriter
+{
+    private const int CHUNK_SIZE = 65536;
+
+    private function __construct() {}
+
+    /**
+     * Write all bytes at the current position (or in native append mode).
+     *
+     * @param resource $stream
+     * @throws ResourceStreamWriteException
+     */
+    public static function write(mixed $stream, string $content): void
+    {
+        self::validate($stream);
+        self::writeBytes($stream, $content);
+    }
+
+    /**
+     * Consume chunks once, without collecting the entire input.
+     *
+     * @param resource $stream
+     * @param iterable<string> $chunks
+     * @throws InvalidArgumentException
+     * @throws ResourceStreamWriteException
+     * @throws ResourceStreamWriteLimitException
+     */
+    public static function writeChunks(mixed $stream, iterable $chunks, ?int $maxBytes = null): void
+    {
+        if ($maxBytes !== null && $maxBytes < 0) {
+            throw new InvalidArgumentException('Maximum bytes must be nonnegative.');
+        }
+        self::validate($stream);
+        $remaining = $maxBytes;
+        foreach ($chunks as $chunk) {
+            if (!is_string($chunk)) {
+                throw new InvalidArgumentException('Every chunk must be a string.');
+            }
+            $size = strlen($chunk);
+            if ($maxBytes !== null && $remaining !== null && $size > $remaining) {
+                throw new ResourceStreamWriteLimitException($maxBytes);
+            }
+            self::writeBytes($stream, $chunk);
+            if ($remaining !== null) {
+                $remaining -= $size;
+            }
+        }
+    }
+
+    /** @phpstan-assert resource $stream */
+    private static function validate(mixed $stream): void
+    {
+        if (!is_resource($stream) || get_resource_type($stream) !== 'stream') {
+            throw new ResourceStreamWriteException('Expected an open PHP stream resource.');
+        }
+        $mode = stream_get_meta_data($stream)['mode'];
+        if (strpbrk($mode, 'waxc+') === false) {
+            throw new ResourceStreamWriteException('Stream is not writable.');
+        }
+    }
+
+    /** @param resource $stream */
+    private static function writeBytes(mixed $stream, string $content): void
+    {
+        $length = strlen($content);
+        for ($offset = 0; $offset < $length;) {
+            $chunk = substr($content, $offset, self::CHUNK_SIZE);
+            $size = strlen($chunk);
+            for ($position = 0; $position < $size;) {
+                // Limit suffix allocations even when a stream accepts tiny writes.
+                set_error_handler(
+                    static function (int $severity, string $message, string $file, int $line): never {
+                        throw new ErrorException($message, 0, $severity, $file, $line);
+                    },
+                    E_WARNING | E_NOTICE,
+                );
+                try {
+                    if (!is_resource($stream) || get_resource_type($stream) !== 'stream') {
+                        throw new ResourceStreamWriteException('Stream is no longer open.');
+                    }
+                    $written = fwrite($stream, $position === 0 ? $chunk : substr($chunk, $position));
+                } catch (ErrorException $error) {
+                    throw new ResourceStreamWriteException('Unable to write to stream.', previous: $error);
+                } finally {
+                    restore_error_handler();
+                }
+                if ($written === false || $written <= 0 || $written > $size - $position) {
+                    throw new ResourceStreamWriteException('Stream did not accept a valid positive byte count.');
+                }
+                $position += $written;
+            }
+            $offset += $size;
+        }
+    }
+}
