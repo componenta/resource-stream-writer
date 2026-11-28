@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Componenta\Stdlib;
 
 use Componenta\Stdlib\Exception\ResourceStreamWriteException;
+use Componenta\Stdlib\Exception\ResourceStreamWriteExceptionInterface;
 use Componenta\Stdlib\Exception\ResourceStreamWriteLimitException;
 use ErrorException;
 use InvalidArgumentException;
@@ -24,6 +25,7 @@ final class ResourceStreamWriter
      */
     public static function write(mixed $stream, string $content): void
     {
+        // @phpstan-ignore staticMethod.alreadyNarrowedType (resource PHPDoc is not a runtime type)
         self::validate($stream);
         self::writeBytes($stream, $content);
     }
@@ -34,17 +36,19 @@ final class ResourceStreamWriter
      * @param resource $stream
      * @param iterable<string> $chunks
      * @throws InvalidArgumentException
-     * @throws ResourceStreamWriteException
-     * @throws ResourceStreamWriteLimitException
+     * @throws ResourceStreamWriteExceptionInterface
      */
     public static function writeChunks(mixed $stream, iterable $chunks, ?int $maxBytes = null): void
     {
         if ($maxBytes !== null && $maxBytes < 0) {
             throw new InvalidArgumentException('Maximum bytes must be nonnegative.');
         }
+        // @phpstan-ignore staticMethod.alreadyNarrowedType (resource PHPDoc is not a runtime type)
         self::validate($stream);
         $remaining = $maxBytes;
         foreach ($chunks as $chunk) {
+            // PHPDoc generics are not enforced on incoming iterables.
+            // @phpstan-ignore function.alreadyNarrowedType
             if (!is_string($chunk)) {
                 throw new InvalidArgumentException('Every chunk must be a string.');
             }

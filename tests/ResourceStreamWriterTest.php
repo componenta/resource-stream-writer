@@ -95,3 +95,20 @@ it('reports no progress on a full nonblocking socket without spinning', function
         fclose($reader);
     }
 });
+
+it('rejects non-string chunks and exposes expected failures through the package contract', function (): void {
+    $stream = fopen('php://temp', 'w+b');
+    try {
+        expect(fn () => ResourceStreamWriter::writeChunks($stream, [123]))->toThrow(InvalidArgumentException::class);
+        try {
+            ResourceStreamWriter::writeChunks($stream, ['a'], 0);
+            $this->fail('Expected the zero-byte limit to reject a nonempty chunk.');
+        } catch (\Componenta\Stdlib\Exception\ResourceStreamWriteExceptionInterface $error) {
+            expect($error)->toBeInstanceOf(ResourceStreamWriteLimitException::class);
+        }
+        expect(ftell($stream))->toBe(0);
+        ResourceStreamWriter::writeChunks($stream, ['', ''], 0);
+    } finally {
+        fclose($stream);
+    }
+});

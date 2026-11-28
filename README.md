@@ -47,3 +47,5 @@ Writes chunks sequentially, consuming the iterable once. The stream must be writ
 Both operations leave the stream open at the resulting position, do not flush, seek, truncate, change blocking mode or wait for readiness. Partial writes are retried while progress is made; zero progress fails instead of spinning. Blocking streams may block indefinitely. Failure can leave previously written bytes in place; no rollback or durability is promised. A byte limit is not a time or memory limit. Use event-loop-specific APIs for nonblocking network I/O.
 
 Exceptions are in `Componenta\Stdlib\Exception`. The limit exception exposes the rejected limit through its read-only `maxBytes` property. For I/O diagnostics, an underlying native warning is retained as the previous exception when available.
+
+Both expected write and limit exceptions implement `ResourceStreamWriteExceptionInterface` for consumers that handle them together. Invalid arguments and iterator errors remain separate.
