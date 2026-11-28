@@ -69,7 +69,8 @@ final class ResourceStreamWriter
         if (!is_resource($stream) || !in_array(get_resource_type($stream), ['stream', 'persistent stream'], true)) {
             throw new ResourceStreamWriteException('Expected an open PHP stream resource.');
         }
-        if (!function_exists('stream_get_meta_data') || !function_exists('fwrite')) {
+        if (!function_exists('stream_get_meta_data') || !function_exists('fwrite')
+            || !function_exists('set_error_handler') || !function_exists('restore_error_handler')) {
             throw new ResourceStreamWriteException('Native stream writing is unavailable.');
         }
         $mode = stream_get_meta_data($stream)['mode'];

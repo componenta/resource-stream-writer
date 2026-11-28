@@ -70,10 +70,10 @@ it('rejects negative limits before consuming input', function (): void {
 });
 
 it('reports no progress on a full nonblocking socket without spinning', function (): void {
-    if (!function_exists('stream_socket_pair')) {
+    if (!function_exists('stream_socket_pair') || !defined('STREAM_PF_UNIX')) {
         $this->markTestSkipped('Socket pairs are unavailable.');
     }
-    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    $pair = @stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
     if ($pair === false) {
         $this->markTestSkipped('Socket pairs are unavailable.');
     }
@@ -217,3 +217,41 @@ it('accepts persistent native stream resources as well as ordinary streams', fun
         fclose($server);
     }
 });
+
+
+it('rejects unavailable native write capabilities before accepting any bytes', function (string $function): void {
+    if (!function_exists('proc_open')) {
+        $this->markTestSkipped('Child processes are unavailable.');
+    }
+    $script = <<<'PHP'
+        require $argv[1];
+        $stream = fopen('php://memory', 'w+b');
+        if (function_exists($argv[2])) {
+            exit(3);
+        }
+        try {
+            \Componenta\Stdlib\ResourceStreamWriter::write($stream, 'wrong');
+        } catch (\Componenta\Stdlib\Exception\ResourceStreamWriteException) {
+            rewind($stream);
+            if (stream_get_contents($stream) !== '') {
+                exit(4);
+            }
+            echo "unavailable\n";
+            exit(0);
+        }
+        exit(5);
+        PHP;
+    $process = proc_open(
+        [PHP_BINARY, '-d', 'disable_functions=' . $function, '-r', $script, '--', dirname(__DIR__) . '/vendor/autoload.php', $function],
+        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        $pipes,
+    );
+    expect(is_resource($process))->toBeTrue();
+    fclose($pipes[0]);
+    $stdout = stream_get_contents($pipes[1]);
+    $stderr = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    expect(proc_close($process))->toBe(0, $stderr);
+    expect($stdout)->toBe("unavailable\n");
+})->with(['fwrite', 'stream_get_meta_data', 'set_error_handler', 'restore_error_handler']);

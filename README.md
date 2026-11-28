@@ -50,4 +50,4 @@ Exceptions are in `Componenta\Stdlib\Exception`. The limit exception exposes the
 
 Both expected write and limit exceptions implement `ResourceStreamWriteExceptionInterface` for consumers that handle them together. Invalid arguments and iterator errors remain separate.
 
-Native stream writing requires the PHP functions `stream_get_meta_data()` and `fwrite()`; if either is disabled, operations throw `ResourceStreamWriteException`. The guarantee concerns bytes accepted by the stream; installed filters or other stream transformations may change the resulting representation.
+Native stream writing requires the PHP functions `stream_get_meta_data()`, `fwrite()`, `set_error_handler()` and `restore_error_handler()`; if any is disabled, operations throw `ResourceStreamWriteException`. The guarantee concerns bytes accepted by the stream; installed filters or other stream transformations may change the resulting representation.
