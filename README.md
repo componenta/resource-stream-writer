@@ -51,3 +51,5 @@ Exceptions are in `Componenta\Stdlib\Exception`. The limit exception exposes the
 Both expected write and limit exceptions implement `ResourceStreamWriteExceptionInterface` for consumers that handle them together. Invalid arguments and iterator errors remain separate.
 
 Native stream writing requires the PHP functions `stream_get_meta_data()`, `fwrite()`, `set_error_handler()` and `restore_error_handler()`; if any is disabled, operations throw `ResourceStreamWriteException`. The guarantee concerns bytes accepted by the stream; installed filters or other stream transformations may change the resulting representation.
+
+The API is synchronous. PHP error handlers are process-wide across suspended fibers: a custom stream wrapper or filter must not suspend execution or alter the error-handler stack during native metadata inspection or writing. A synchronous nested writer call is supported. The producer of `writeChunks()` runs outside the library's temporary error handler.

@@ -25,8 +25,16 @@ final class ResourceStreamWriter
      */
     public static function write(mixed $stream, string $content): void
     {
-        $direct = self::validate($stream);
-        self::writeBytes($stream, $content, $direct);
+        $stream = self::requireStream($stream);
+        // No user iterable is advanced here. Both native metadata inspection
+        // and writing can share the same scoped diagnostic handler.
+        self::installWarningHandler();
+        try {
+            $direct = self::validate($stream);
+            self::writeBytes($stream, $content, $direct);
+        } finally {
+            restore_error_handler();
+        }
     }
 
     /**
@@ -42,7 +50,13 @@ final class ResourceStreamWriter
         if ($maxBytes !== null && $maxBytes < 0) {
             throw new InvalidArgumentException('Maximum bytes must be nonnegative.');
         }
-        $direct = self::validate($stream);
+        $stream = self::requireStream($stream);
+        self::installWarningHandler();
+        try {
+            $direct = self::validate($stream);
+        } finally {
+            restore_error_handler();
+        }
         $remaining = $maxBytes;
         foreach ($chunks as $chunk) {
             // PHPDoc generics are not enforced on incoming iterables.
@@ -54,15 +68,22 @@ final class ResourceStreamWriter
             if ($maxBytes !== null && $remaining !== null && $size > $remaining) {
                 throw new ResourceStreamWriteLimitException($maxBytes);
             }
-            self::writeBytes($stream, $chunk, $direct);
+            if ($size !== 0) {
+                self::installWarningHandler();
+                try {
+                    self::writeBytes($stream, $chunk, $direct);
+                } finally {
+                    restore_error_handler();
+                }
+            }
             if ($remaining !== null) {
                 $remaining -= $size;
             }
         }
     }
 
-    /** @phpstan-assert resource $stream */
-    private static function validate(mixed $stream): bool
+    /** @return resource */
+    private static function requireStream(mixed $stream): mixed
     {
         if (!is_resource($stream) || !in_array(get_resource_type($stream), ['stream', 'persistent stream'], true)) {
             throw new ResourceStreamWriteException('Expected an open PHP stream resource.');
@@ -71,13 +92,20 @@ final class ResourceStreamWriter
             || !function_exists('set_error_handler') || !function_exists('restore_error_handler')) {
             throw new ResourceStreamWriteException('Native stream writing is unavailable.');
         }
-        self::installWarningHandler();
+        return $stream;
+    }
+
+    /**
+     * Inspect a native stream with the scoped warning handler installed.
+     *
+     * @param resource $stream
+     */
+    private static function validate(mixed $stream): bool
+    {
         try {
             $metadata = stream_get_meta_data($stream);
         } catch (ErrorException $error) {
             throw new ResourceStreamWriteException('Unable to inspect stream metadata.', previous: $error);
-        } finally {
-            restore_error_handler();
         }
 
         if (!is_resource($stream) || strpbrk($metadata['mode'], 'waxc+') === false) {
@@ -98,7 +126,6 @@ final class ResourceStreamWriter
             return;
         }
 
-        self::installWarningHandler();
         try {
             // Try the already allocated string directly on native streams.
             // After a short write, retry only bounded suffixes, avoiding
@@ -115,8 +142,6 @@ final class ResourceStreamWriter
             }
         } catch (ErrorException $error) {
             throw new ResourceStreamWriteException('Unable to write to stream.', previous: $error);
-        } finally {
-            restore_error_handler();
         }
     }
 

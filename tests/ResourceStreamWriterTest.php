@@ -395,3 +395,66 @@ it('never leaves its native diagnostic handler installed while advancing a produ
         fclose($stream);
     }
 });
+
+
+it('preserves the diagnostic handler through nested synchronous stream writes', function (): void {
+    $scheme = 'componentatestnestedwrite';
+    expect(stream_wrapper_register($scheme, ComponentaNestedWriteFixture::class))->toBeTrue();
+    $stream = fopen($scheme . '://fixture', 'wb');
+    $handler = static fn (): bool => true;
+    set_error_handler($handler);
+    try {
+        ComponentaNestedWriteFixture::$data = '';
+        ResourceStreamWriter::write($stream, 'outer');
+        expect(ComponentaNestedWriteFixture::$data)->toBe('outer');
+        $previous = set_error_handler(static fn (): bool => true);
+        restore_error_handler();
+        expect($previous)->toBe($handler);
+        expect(is_resource($stream))->toBeTrue();
+    } finally {
+        restore_error_handler();
+        fclose($stream);
+        stream_wrapper_unregister($scheme);
+    }
+});
+
+final class ComponentaNestedWriteFixture
+{
+    public mixed $context;
+    public static string $data = '';
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
+    {
+        return true;
+    }
+
+    public function stream_eof(): bool
+    {
+        return false;
+    }
+
+    public function stream_write(string $bytes): int
+    {
+        $inner = fopen('php://memory', 'w+b');
+        $probe = static fn (): bool => true;
+        $before = set_error_handler($probe);
+        restore_error_handler();
+        try {
+            ResourceStreamWriter::write($inner, $bytes);
+            $after = set_error_handler($probe);
+            restore_error_handler();
+            if ($before !== $after) {
+                throw new LogicException('Nested write did not restore the outer diagnostic handler.');
+            }
+            rewind($inner);
+            $result = stream_get_contents($inner);
+            if ($result !== $bytes) {
+                throw new LogicException('Nested write lost data.');
+            }
+            self::$data .= $result;
+            return strlen($bytes);
+        } finally {
+            fclose($inner);
+        }
+    }
+}
