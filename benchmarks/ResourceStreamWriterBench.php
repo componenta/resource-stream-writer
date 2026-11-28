@@ -36,6 +36,20 @@ final class ResourceStreamWriterBench
         }
     }
 
+    #[Bench\ParamProviders('sizes')]
+    public function benchNativeWrite(array $params): void
+    {
+        $stream = fopen('php://memory', 'w+b');
+        try {
+            $content = str_repeat('x', $params['size']);
+            if (fwrite($stream, $content) !== strlen($content)) {
+                throw new RuntimeException('Benchmark native write was incomplete.');
+            }
+        } finally {
+            fclose($stream);
+        }
+    }
+
     public function sizes(): iterable
     {
         yield 'small' => ['size' => 128];

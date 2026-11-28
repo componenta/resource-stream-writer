@@ -2,10 +2,11 @@ name: CI
 on: [push, pull_request]
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest]
         php: ['8.4', '8.5']
     steps:
       - uses: actions/checkout@v4
@@ -16,4 +17,9 @@ jobs:
       - run: composer validate --strict
       - run: composer install --no-interaction --prefer-dist
       - run: composer check
-      - run: php vendor/bin/phpbench run --revs=1 --iterations=1 --report=aggregate
+      - name: Comparative PHPBench run
+        if: matrix.os == 'ubuntu-latest' && matrix.php == '8.4'
+        run: php vendor/bin/phpbench run --revs=20 --iterations=5 --report=aggregate
+      - name: PHPBench smoke run
+        if: matrix.os == 'ubuntu-latest' && matrix.php == '8.5'
+        run: php vendor/bin/phpbench run --revs=1 --iterations=1 --report=aggregate
