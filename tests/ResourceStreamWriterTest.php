@@ -180,3 +180,40 @@ final class ComponentaShortWriteFixture
         return false;
     }
 }
+
+
+it('accepts persistent native stream resources as well as ordinary streams', function (): void {
+    $server = @stream_socket_server('tcp://127.0.0.1:0', $errno, $message);
+    if ($server === false) {
+        $this->markTestSkipped('Loopback sockets are unavailable.');
+    }
+    $client = null;
+    $peer = null;
+    try {
+        $address = stream_socket_get_name($server, false);
+        expect($address)->toBeString();
+        $client = stream_socket_client('tcp://' . $address, $errno, $message, 2, STREAM_CLIENT_CONNECT | STREAM_CLIENT_PERSISTENT);
+        expect(is_resource($client))->toBeTrue();
+        // Verify the runtime actually returned the resource kind under test.
+        expect(get_resource_type($client))->toBe('persistent stream');
+        $peer = stream_socket_accept($server, 2);
+        expect(is_resource($peer))->toBeTrue();
+        stream_set_timeout($peer, 2);
+        ResourceStreamWriter::write($client, "one\0");
+        ResourceStreamWriter::writeChunks($client, ['two', 'three'], 8);
+        $received = '';
+        while (strlen($received) < 12) {
+            $part = fread($peer, 12 - strlen($received));
+            if ($part === false || $part === '') {
+                break;
+            }
+            $received .= $part;
+        }
+        expect($received)->toBe("one\0twothree");
+        expect(is_resource($client))->toBeTrue();
+    } finally {
+        if (is_resource($peer)) { fclose($peer); }
+        if (is_resource($client)) { fclose($client); }
+        fclose($server);
+    }
+});

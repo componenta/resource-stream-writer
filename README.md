@@ -2,7 +2,7 @@
 
 [Русский](README.ru.md)
 
-Complete binary-safe writes to caller-owned PHP stream resources, including temporary streams. PHP 8.4+ within PHP 8.x; no runtime package dependencies.
+Complete binary-safe writes to caller-owned PHP stream resources, including temporary and persistent streams. PHP 8.4+ within PHP 8.x; no runtime package dependencies.
 
 ## Installation
 
@@ -49,3 +49,5 @@ Both operations leave the stream open at the resulting position, do not flush, s
 Exceptions are in `Componenta\Stdlib\Exception`. The limit exception exposes the rejected limit through its read-only `maxBytes` property. For I/O diagnostics, an underlying native warning is retained as the previous exception when available.
 
 Both expected write and limit exceptions implement `ResourceStreamWriteExceptionInterface` for consumers that handle them together. Invalid arguments and iterator errors remain separate.
+
+Native stream writing requires the PHP functions `stream_get_meta_data()` and `fwrite()`; if either is disabled, operations throw `ResourceStreamWriteException`. The guarantee concerns bytes accepted by the stream; installed filters or other stream transformations may change the resulting representation.

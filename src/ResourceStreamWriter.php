@@ -66,8 +66,11 @@ final class ResourceStreamWriter
     /** @phpstan-assert resource $stream */
     private static function validate(mixed $stream): void
     {
-        if (!is_resource($stream) || get_resource_type($stream) !== 'stream') {
+        if (!is_resource($stream) || !in_array(get_resource_type($stream), ['stream', 'persistent stream'], true)) {
             throw new ResourceStreamWriteException('Expected an open PHP stream resource.');
+        }
+        if (!function_exists('stream_get_meta_data') || !function_exists('fwrite')) {
+            throw new ResourceStreamWriteException('Native stream writing is unavailable.');
         }
         $mode = stream_get_meta_data($stream)['mode'];
         if (strpbrk($mode, 'waxc+') === false) {
@@ -91,7 +94,7 @@ final class ResourceStreamWriter
                     E_WARNING | E_NOTICE,
                 );
                 try {
-                    if (!is_resource($stream) || get_resource_type($stream) !== 'stream') {
+                    if (!is_resource($stream) || !in_array(get_resource_type($stream), ['stream', 'persistent stream'], true)) {
                         throw new ResourceStreamWriteException('Stream is no longer open.');
                     }
                     $written = fwrite($stream, $position === 0 ? $chunk : substr($chunk, $position));
