@@ -137,9 +137,11 @@ final class ResourceStreamWriter
 
     private static function installWarningHandler(): void
     {
-        static $handler = static function (int $severity, string $message, string $file, int $line): never {
-            throw new ErrorException($message, 0, $severity, $file, $line);
-        };
-        set_error_handler($handler, E_WARNING | E_NOTICE);
+        set_error_handler(
+            static function (int $severity, string $message, string $file, int $line): never {
+                throw new ErrorException($message, 0, $severity, $file, $line);
+            },
+            E_WARNING | E_NOTICE,
+        );
     }
 }
