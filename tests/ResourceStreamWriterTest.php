@@ -112,3 +112,71 @@ it('rejects non-string chunks and exposes expected failures through the package 
         fclose($stream);
     }
 });
+
+
+it('retries a positive partial native write after the wrapper stops accepting the first request', function (): void {
+    $scheme = 'componentatestshortwrite';
+    if (!stream_wrapper_register($scheme, ComponentaShortWriteFixture::class)) {
+        $this->fail('Unable to register isolated stream fixture.');
+    }
+    ComponentaShortWriteFixture::$data = '';
+    ComponentaShortWriteFixture::$calls = 0;
+    $stream = fopen($scheme . '://fixture', 'wb');
+    try {
+        ResourceStreamWriter::write($stream, "abc\0def");
+        expect(ComponentaShortWriteFixture::$data)->toBe("abc\0def");
+        expect(is_resource($stream))->toBeTrue();
+    } finally {
+        fclose($stream);
+        stream_wrapper_unregister($scheme);
+    }
+});
+
+it('reports a native write failure and restores the caller error handler', function (): void {
+    if (!file_exists('/dev/full')) {
+        $this->markTestSkipped('The operating system does not provide /dev/full.');
+    }
+    $stream = fopen('/dev/full', 'wb');
+    $handler = static fn (): bool => true;
+    set_error_handler($handler);
+    try {
+        expect(fn () => ResourceStreamWriter::write($stream, 'data'))
+            ->toThrow(ResourceStreamWriteException::class);
+        $previous = set_error_handler(static fn (): bool => true);
+        restore_error_handler();
+        expect($previous)->toBe($handler);
+    } finally {
+        restore_error_handler();
+        fclose($stream);
+    }
+});
+
+final class ComponentaShortWriteFixture
+{
+    /** @var resource */
+    public mixed $context;
+    public static string $data = '';
+    public static int $calls = 0;
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
+    {
+        return true;
+    }
+
+    public function stream_write(string $bytes): int
+    {
+        ++self::$calls;
+        if (self::$calls === 2) {
+            // PHP's first fwrite() returns the three bytes accepted earlier.
+            return 0;
+        }
+        $count = min(3, strlen($bytes));
+        self::$data .= substr($bytes, 0, $count);
+        return $count;
+    }
+
+    public function stream_eof(): bool
+    {
+        return false;
+    }
+}
