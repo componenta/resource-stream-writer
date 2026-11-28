@@ -70,29 +70,49 @@ it('rejects negative limits before consuming input', function (): void {
 });
 
 it('reports no progress on a full nonblocking socket without spinning', function (): void {
-    if (!function_exists('stream_socket_pair') || !defined('STREAM_PF_UNIX')) {
-        $this->markTestSkipped('Socket pairs are unavailable.');
+    $server = stream_socket_server('tcp://127.0.0.1:0', $errno, $message);
+    if ($server === false) {
+        $this->markTestSkipped('Loopback sockets are unavailable.');
     }
-    $pair = @stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
-    if ($pair === false) {
-        $this->markTestSkipped('Socket pairs are unavailable.');
-    }
-    [$writer, $reader] = $pair;
+    $writer = null;
+    $reader = null;
     try {
-        stream_set_blocking($writer, false);
+        $address = stream_socket_get_name($server, false);
+        expect($address)->toBeString();
+        $writer = stream_socket_client('tcp://' . $address, $errno, $message, 2);
+        expect(is_resource($writer))->toBeTrue();
+        $reader = stream_socket_accept($server, 2);
+        expect(is_resource($reader))->toBeTrue();
+        expect(stream_set_blocking($writer, false))->toBeTrue();
         $full = false;
-        for ($i = 0; $i < 4096; ++$i) {
-            if (@fwrite($writer, str_repeat('x', 65536)) === 0) {
-                $full = true;
-                break;
+        $payload = str_repeat('x', 65536);
+        // Some platforms report EAGAIN as a warning and false rather than zero.
+        set_error_handler(static fn (): bool => true, E_WARNING | E_NOTICE);
+        try {
+            for ($i = 0; $i < 4096; ++$i) {
+                $written = fwrite($writer, $payload);
+                if ($written === false || $written === 0) {
+                    $full = true;
+                    break;
+                }
             }
+        } finally {
+            restore_error_handler();
         }
         expect($full)->toBeTrue();
-        expect(fn () => ResourceStreamWriter::write($writer, 'x'))->toThrow(ResourceStreamWriteException::class);
+        // The peer kernel may accept more queued bytes between attempts. A write
+        // larger than its available capacity must eventually report lack of progress.
+        expect(fn () => ResourceStreamWriter::write($writer, str_repeat('x', 16777216)))
+            ->toThrow(ResourceStreamWriteException::class);
         expect(is_resource($writer))->toBeTrue();
     } finally {
-        fclose($writer);
-        fclose($reader);
+        if (is_resource($writer)) {
+            fclose($writer);
+        }
+        if (is_resource($reader)) {
+            fclose($reader);
+        }
+        fclose($server);
     }
 });
 
@@ -255,3 +275,41 @@ it('rejects unavailable native write capabilities before accepting any bytes', f
     expect(proc_close($process))->toBe(0, $stderr);
     expect($stdout)->toBe("unavailable\n");
 })->with(['fwrite', 'stream_get_meta_data', 'set_error_handler', 'restore_error_handler']);
+
+
+it('rejects a native stream that reports zero progress without retrying indefinitely', function (): void {
+    $scheme = 'componentateststalledwrite';
+    expect(stream_wrapper_register($scheme, ComponentaStalledWriteFixture::class))->toBeTrue();
+    $stream = fopen($scheme . '://fixture', 'wb');
+    try {
+        ComponentaStalledWriteFixture::$calls = 0;
+        expect(fn () => ResourceStreamWriter::write($stream, 'abc'))->toThrow(ResourceStreamWriteException::class);
+        expect(ComponentaStalledWriteFixture::$calls)->toBe(1);
+        expect(is_resource($stream))->toBeTrue();
+    } finally {
+        fclose($stream);
+        stream_wrapper_unregister($scheme);
+    }
+});
+
+final class ComponentaStalledWriteFixture
+{
+    public mixed $context;
+    public static int $calls = 0;
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
+    {
+        return true;
+    }
+
+    public function stream_write(string $bytes): int
+    {
+        ++self::$calls;
+        return 0;
+    }
+
+    public function stream_eof(): bool
+    {
+        return false;
+    }
+}
