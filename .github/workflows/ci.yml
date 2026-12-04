@@ -13,10 +13,17 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          coverage: none
+          coverage: ${{ runner.os == 'Linux' && matrix.php == '8.5' && 'pcov' || 'none' }}
       - run: composer validate --strict
       - run: composer install --no-interaction --prefer-dist
       - run: composer check
+      - name: Measure source line coverage
+        if: runner.os == 'Linux' && matrix.php == '8.5'
+        run: php vendor/bin/pest --coverage --min=90
+      - name: Measure full-source mutation score
+        if: runner.os == 'Linux' && matrix.php == '8.5'
+        timeout-minutes: 20
+        run: php vendor/bin/pest --mutate --everything --parallel --processes=2 --min=90
       - name: Comparative PHPBench run
         if: matrix.os == 'ubuntu-latest' && matrix.php == '8.4'
         run: php vendor/bin/phpbench run --revs=20 --iterations=5 --report=aggregate
