@@ -24,12 +24,12 @@ trait StreamWriteOperations
 
     /**
      * Bind a raw transport write only after a short write makes it useful.
-     * False disables binding for a transport that needs per-call checks.
+     * The bound operation must preserve transport-specific checks.
      *
      * @param TStream $stream
-     * @return (Closure(string): (int|false))|false
+     * @return Closure(string): (int|false)
      */
-    abstract private static function partialWriter(mixed $stream): Closure|false;
+    abstract private static function partialWriter(mixed $stream): Closure;
 
     abstract private static function writeFailure(Throwable $error): Throwable;
 
@@ -106,9 +106,9 @@ trait StreamWriteOperations
         $write = null;
         while (true) {
             try {
-                $written = $write instanceof Closure
-                    ? $write($chunk)
-                    : self::writePart($stream, $chunk);
+                $written = $write === null
+                    ? self::writePart($stream, $chunk)
+                    : $write($chunk);
             } catch (Throwable $error) {
                 throw self::writeFailure($error);
             }
@@ -121,7 +121,6 @@ trait StreamWriteOperations
             }
             if ($written < $size) {
                 // Do not allocate a callable for normal complete writes.
-                // False is a stable opt-out for native resource checks.
                 $write ??= self::partialWriter($stream);
                 $request = $written > self::CHUNK_SIZE ? self::CHUNK_SIZE : $written;
             } elseif ($request < self::CHUNK_SIZE) {
