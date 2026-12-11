@@ -7,7 +7,6 @@ namespace Componenta\Stdlib;
 use Componenta\Stdlib\Exception\ResourceStreamWriteException;
 use Componenta\Stdlib\Exception\ResourceStreamWriteExceptionInterface;
 use Componenta\Stdlib\Exception\ResourceStreamWriteLimitException;
-use Closure;
 use ErrorException;
 use InvalidArgumentException;
 
@@ -119,10 +118,8 @@ final class ResourceStreamWriter
         return fwrite($stream, $content);
     }
 
-    /** @param resource $stream
-     *  @return (Closure(string): (int|false))|false
-     */
-    private static function partialWriter(mixed $stream): Closure|false
+    /** @param resource $stream */
+    private static function partialWriter(mixed $stream): false
     {
         // Keep the open-resource check on every native write.
         return false;
