@@ -4,24 +4,32 @@ declare(strict_types=1);
 
 namespace Componenta\Stdlib;
 
-use Closure;
 use InvalidArgumentException;
 use Throwable;
 
 /**
- * Shared transport-independent complete-write algorithms.
+ * Shared complete-write algorithms, composed into transport façades.
+ * Only the adapter owns transport access, diagnostics and failure types.
  *
- * Adapters own native diagnostics, writable capability checks and exceptions.
- * The loop never opens, closes, seeks or flushes a destination.
+ * @internal Shared implementation for the coordinated writer packages.
+ * @template TStream
  */
-final class StreamWriteOperations
+trait StreamWriteOperations
 {
     private const int CHUNK_SIZE = 65536;
 
-    private function __construct() {}
+    /** @param TStream $stream */
+    abstract private static function writePart(mixed $stream, string $content): int|false;
+
+    /** @param TStream $stream */
+    abstract private static function writeChunk(mixed $stream, string $content, bool $direct): void;
+
+    abstract private static function invalidProgress(): Throwable;
+
+    abstract private static function limitFailure(int $limit): Throwable;
 
     /** @phpstan-assert non-negative-int|null $maxBytes */
-    public static function requireLimit(?int $maxBytes): void
+    private static function requireLimit(?int $maxBytes): void
     {
         if ($maxBytes !== null && $maxBytes < 0) {
             throw new InvalidArgumentException('Maximum bytes must be nonnegative.');
@@ -29,15 +37,14 @@ final class StreamWriteOperations
     }
 
     /**
-     * Validate each chunk before its first write. Do not advance the producer
-     * while a transport-specific native diagnostic handler is installed.
+     * Reject a whole chunk before its first byte is written. Advancing the
+     * producer remains outside any adapter-specific native warning scope.
      *
+     * @param TStream $stream
      * @param iterable<mixed> $chunks
-     * @param non-negative-int|null $maxBytes Validated by requireLimit().
-     * @param Closure(string): void $write Complete a chunk.
-     * @param Closure(int): Throwable $limitFailure
+     * @param non-negative-int|null $maxBytes
      */
-    public static function writeChunks(iterable $chunks, ?int $maxBytes, Closure $write, Closure $limitFailure): void
+    private static function writeChunkSequence(mixed $stream, iterable $chunks, ?int $maxBytes, bool $direct): void
     {
         $remaining = $maxBytes;
         foreach ($chunks as $chunk) {
@@ -46,10 +53,10 @@ final class StreamWriteOperations
             }
             $size = strlen($chunk);
             if ($maxBytes !== null && $remaining !== null && $size > $remaining) {
-                throw $limitFailure($maxBytes);
+                throw self::limitFailure($maxBytes);
             }
             if ($size !== 0) {
-                $write($chunk);
+                self::writeChunk($stream, $chunk, $direct);
             }
             if ($remaining !== null) {
                 $remaining -= $size;
@@ -58,43 +65,29 @@ final class StreamWriteOperations
     }
 
     /**
-     * Complete a write using bounded requests. Direct mode first offers the
-     * existing full string to transports that support efficient native writes.
-     * After partial progress both paths use the same adaptive request loop.
+     * Complete a write using a single adaptive request loop. The direct
+     * native path offers the original string, then uses bounded requests
+     * if only a prefix was accepted.
      *
-     * @param Closure(string): (int|false) $write
-     * @param Closure(): Throwable $invalidProgress
+     * @param TStream $stream
      */
-    public static function write(string $content, Closure $write, Closure $invalidProgress, bool $direct = false): void
+    private static function writeBytes(mixed $stream, string $content, bool $direct): void
     {
         $length = strlen($content);
-        if ($length === 0) {
-            return;
-        }
-
-        $offset = $direct ? self::accepted($write($content), $length, $invalidProgress) : 0;
-        $request = $direct ? min(self::CHUNK_SIZE, $offset) : self::CHUNK_SIZE;
-        while ($offset < $length) {
+        $request = $direct ? $length : self::CHUNK_SIZE;
+        for ($offset = 0; $offset < $length;) {
             $chunk = substr($content, $offset, $request);
             $size = strlen($chunk);
-            $written = self::accepted($write($chunk), $size, $invalidProgress);
+            $written = self::writePart($stream, $chunk);
+            if ($written === false || $written <= 0 || $written > $size) {
+                throw self::invalidProgress();
+            }
             $offset += $written;
             if ($written < $size) {
-                $request = $written;
+                $request = min(self::CHUNK_SIZE, $written);
             } elseif ($request < self::CHUNK_SIZE) {
                 $request = min(self::CHUNK_SIZE, $request * 2);
             }
         }
-    }
-
-    /** @param Closure(): Throwable $invalidProgress
-     *  @return positive-int
-     */
-    private static function accepted(int|false $written, int $size, Closure $invalidProgress): int
-    {
-        if ($written === false || $written <= 0 || $written > $size) {
-            throw $invalidProgress();
-        }
-        return $written;
     }
 }

@@ -15,3 +15,7 @@ The existing public write/writeChunks contracts and their current tests are the 
 - [ ] FileWriter integration with the candidate.
 - [ ] Reader and extent consolidation with shared native/PSR boundary tests.
 - [ ] Consumer integration graph and performance acceptance.
+
+## Performance follow-up
+
+[Paired integration benchmarks](https://github.com/componenta/file-writer/actions/runs/48875968089) passed all correctness checks but exposed unacceptable dispatch overhead. On PHP 8.4 / 8.5 with OPcache enabled, native 64-byte writes took +20.3% / +23.8%; chunk writes +53.7% / +64.8%; PSR chunk writes +101.6% / +121.4%. Large native writes were +12.1% / +6.1%. Keep a single source implementation but compose the shared loops as a generic trait, eliminating per-operation callback creation, invocation and the extra accepted-count helper. Both adapters retain their original error types and native warning scope. A direct native request is still offered the original complete string before falling back to bounded adaptive requests. No user-facing writer contract or test expectation changes; no new tests at private seams. Re-run the original native/PSR gates and exact paired integration benchmarks. The prior graph remains the measured baseline for this optimization; no new speed claim until measured.

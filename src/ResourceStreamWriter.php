@@ -13,6 +13,9 @@ use InvalidArgumentException;
 /** Complete writes to caller-owned PHP stream resources. */
 final class ResourceStreamWriter
 {
+    /** @use StreamWriteOperations<resource> */
+    use StreamWriteOperations;
+
     private function __construct() {}
 
     /**
@@ -45,7 +48,7 @@ final class ResourceStreamWriter
      */
     public static function writeChunks(mixed $stream, iterable $chunks, ?int $maxBytes = null): void
     {
-        StreamWriteOperations::requireLimit($maxBytes);
+        self::requireLimit($maxBytes);
         $stream = self::requireStream($stream);
         self::installWarningHandler();
         try {
@@ -53,19 +56,7 @@ final class ResourceStreamWriter
         } finally {
             restore_error_handler();
         }
-        StreamWriteOperations::writeChunks(
-            $chunks,
-            $maxBytes,
-            static function (string $chunk) use ($stream, $direct): void {
-                self::installWarningHandler();
-                try {
-                    self::writeBytes($stream, $chunk, $direct);
-                } finally {
-                    restore_error_handler();
-                }
-            },
-            static fn (int $limit): ResourceStreamWriteLimitException => new ResourceStreamWriteLimitException($limit),
-        );
+        self::writeChunkSequence($stream, $chunks, $maxBytes, $direct);
     }
 
     /** @return resource */
@@ -105,26 +96,38 @@ final class ResourceStreamWriter
     }
 
     /** @param resource $stream */
-    private static function writeBytes(mixed $stream, string $content, bool $direct): void
+    private static function writeChunk(mixed $stream, string $content, bool $direct): void
     {
+        self::installWarningHandler();
         try {
-            StreamWriteOperations::write(
-                $content,
-                static function (string $bytes) use ($stream): int|false {
-                    // A custom wrapper may close a validated resource.
-                    if (!is_resource($stream)) {
-                        throw new ResourceStreamWriteException('Stream is no longer open.');
-                    }
-                    return fwrite($stream, $bytes);
-                },
-                static fn (): ResourceStreamWriteException => new ResourceStreamWriteException(
-                    'Stream did not accept a valid positive byte count.',
-                ),
-                $direct,
-            );
+            self::writeBytes($stream, $content, $direct);
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    /** @param resource $stream */
+    private static function writePart(mixed $stream, string $content): int|false
+    {
+        // A custom wrapper may close a validated resource.
+        if (!is_resource($stream)) {
+            throw new ResourceStreamWriteException('Stream is no longer open.');
+        }
+        try {
+            return fwrite($stream, $content);
         } catch (ErrorException $error) {
             throw new ResourceStreamWriteException('Unable to write to stream.', previous: $error);
         }
+    }
+
+    private static function invalidProgress(): ResourceStreamWriteException
+    {
+        return new ResourceStreamWriteException('Stream did not accept a valid positive byte count.');
+    }
+
+    private static function limitFailure(int $limit): ResourceStreamWriteLimitException
+    {
+        return new ResourceStreamWriteLimitException($limit);
     }
 
     private static function installWarningHandler(): void
