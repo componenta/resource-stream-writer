@@ -7,6 +7,7 @@ namespace Componenta\Stdlib;
 use Componenta\Stdlib\Exception\ResourceStreamWriteException;
 use Componenta\Stdlib\Exception\ResourceStreamWriteExceptionInterface;
 use Componenta\Stdlib\Exception\ResourceStreamWriteLimitException;
+use Closure;
 use ErrorException;
 use InvalidArgumentException;
 
@@ -115,11 +116,23 @@ final class ResourceStreamWriter
         if (!is_resource($stream)) {
             throw new ResourceStreamWriteException('Stream is no longer open.');
         }
-        try {
-            return fwrite($stream, $content);
-        } catch (ErrorException $error) {
-            throw new ResourceStreamWriteException('Unable to write to stream.', previous: $error);
-        }
+        return fwrite($stream, $content);
+    }
+
+    /** @param resource $stream
+     *  @return (Closure(string): (int|false))|false
+     */
+    private static function partialWriter(mixed $stream): Closure|false
+    {
+        // Keep the open-resource check on every native write.
+        return false;
+    }
+
+    private static function writeFailure(\Throwable $error): \Throwable
+    {
+        return $error instanceof ErrorException
+            ? new ResourceStreamWriteException('Unable to write to stream.', previous: $error)
+            : $error;
     }
 
     private static function invalidProgress(): ResourceStreamWriteException

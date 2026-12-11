@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Stdlib;
 
+use Closure;
 use InvalidArgumentException;
 use Throwable;
 
@@ -20,6 +21,17 @@ trait StreamWriteOperations
 
     /** @param TStream $stream */
     abstract private static function writePart(mixed $stream, string $content): int|false;
+
+    /**
+     * Bind a raw transport write only after a short write makes it useful.
+     * False disables binding for a transport that needs per-call checks.
+     *
+     * @param TStream $stream
+     * @return (Closure(string): (int|false))|false
+     */
+    abstract private static function partialWriter(mixed $stream): Closure|false;
+
+    abstract private static function writeFailure(Throwable $error): Throwable;
 
     /** @param TStream $stream
      *  @param positive-int $length Exact byte length of content.
@@ -91,8 +103,15 @@ trait StreamWriteOperations
         }
 
         $offset = 0;
+        $write = null;
         while (true) {
-            $written = self::writePart($stream, $chunk);
+            try {
+                $written = $write instanceof Closure
+                    ? $write($chunk)
+                    : self::writePart($stream, $chunk);
+            } catch (Throwable $error) {
+                throw self::writeFailure($error);
+            }
             if ($written === false || $written <= 0 || $written > $size) {
                 throw self::invalidProgress();
             }
@@ -101,12 +120,15 @@ trait StreamWriteOperations
                 return;
             }
             if ($written < $size) {
-                $request = min(self::CHUNK_SIZE, $written);
+                // Do not allocate a callable for normal complete writes.
+                // False is a stable opt-out for native resource checks.
+                $write ??= self::partialWriter($stream);
+                $request = $written > self::CHUNK_SIZE ? self::CHUNK_SIZE : $written;
             } elseif ($request < self::CHUNK_SIZE) {
-                $request = min(self::CHUNK_SIZE, $request * 2);
+                $request = $request >= (self::CHUNK_SIZE >> 1) ? self::CHUNK_SIZE : $request * 2;
             }
-            $size = min($request, $length - $offset);
-            $chunk = substr($content, $offset, $size);
+            $chunk = substr($content, $offset, $request);
+            $size = strlen($chunk);
         }
     }
 }
