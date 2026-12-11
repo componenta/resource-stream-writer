@@ -60,20 +60,21 @@ trait StreamWriteOperations
      */
     private static function writeChunkSequence(mixed $stream, iterable $chunks, ?int $maxBytes, bool $direct): void
     {
-        $remaining = $maxBytes;
+        // The integer remainder is used only when a byte budget is active.
+        $remaining = $maxBytes ?? 0;
         foreach ($chunks as $chunk) {
             if (!is_string($chunk)) {
                 throw new InvalidArgumentException('Every chunk must be a string.');
             }
             $size = strlen($chunk);
-            if ($maxBytes !== null && $remaining !== null && $size > $remaining) {
-                throw self::limitFailure($maxBytes);
+            if ($maxBytes !== null) {
+                if ($size > $remaining) {
+                    throw self::limitFailure($maxBytes);
+                }
+                $remaining -= $size;
             }
             if ($size !== 0) {
                 self::writeChunk($stream, $chunk, $size, $direct);
-            }
-            if ($remaining !== null) {
-                $remaining -= $size;
             }
         }
     }
