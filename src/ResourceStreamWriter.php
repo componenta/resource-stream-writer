@@ -32,7 +32,7 @@ final class ResourceStreamWriter
         self::installWarningHandler();
         try {
             $direct = self::validate($stream);
-            self::writeBytes($stream, $content, $direct);
+            self::writeBytes($stream, $content, strlen($content), $direct);
         } finally {
             restore_error_handler();
         }
@@ -95,12 +95,14 @@ final class ResourceStreamWriter
         return in_array($metadata['stream_type'], ['STDIO', 'MEMORY', 'TEMP'], true);
     }
 
-    /** @param resource $stream */
-    private static function writeChunk(mixed $stream, string $content, bool $direct): void
+    /** @param resource $stream
+     *  @param positive-int $length
+     */
+    private static function writeChunk(mixed $stream, string $content, int $length, bool $direct): void
     {
         self::installWarningHandler();
         try {
-            self::writeBytes($stream, $content, $direct);
+            self::writeBytes($stream, $content, $length, $direct);
         } finally {
             restore_error_handler();
         }

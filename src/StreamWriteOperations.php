@@ -21,8 +21,10 @@ trait StreamWriteOperations
     /** @param TStream $stream */
     abstract private static function writePart(mixed $stream, string $content): int|false;
 
-    /** @param TStream $stream */
-    abstract private static function writeChunk(mixed $stream, string $content, bool $direct): void;
+    /** @param TStream $stream
+     *  @param positive-int $length Exact byte length of content.
+     */
+    abstract private static function writeChunk(mixed $stream, string $content, int $length, bool $direct): void;
 
     abstract private static function invalidProgress(): Throwable;
 
@@ -56,7 +58,7 @@ trait StreamWriteOperations
                 throw self::limitFailure($maxBytes);
             }
             if ($size !== 0) {
-                self::writeChunk($stream, $chunk, $direct);
+                self::writeChunk($stream, $chunk, $size, $direct);
             }
             if ($remaining !== null) {
                 $remaining -= $size;
@@ -70,24 +72,41 @@ trait StreamWriteOperations
      * if only a prefix was accepted.
      *
      * @param TStream $stream
+     * @param non-negative-int $length Exact byte length of content.
      */
-    private static function writeBytes(mixed $stream, string $content, bool $direct): void
+    private static function writeBytes(mixed $stream, string $content, int $length, bool $direct): void
     {
-        $length = strlen($content);
-        $request = $direct ? $length : self::CHUNK_SIZE;
-        for ($offset = 0; $offset < $length;) {
-            $chunk = substr($content, $offset, $request);
-            $size = strlen($chunk);
+        if ($length === 0) {
+            return;
+        }
+        // Reuse the measured length and the complete first request.
+        if ($direct || $length <= self::CHUNK_SIZE) {
+            $chunk = $content;
+            $size = $length;
+            $request = $length;
+        } else {
+            $request = self::CHUNK_SIZE;
+            $size = $request;
+            $chunk = substr($content, 0, $request);
+        }
+
+        $offset = 0;
+        while (true) {
             $written = self::writePart($stream, $chunk);
             if ($written === false || $written <= 0 || $written > $size) {
                 throw self::invalidProgress();
             }
             $offset += $written;
+            if ($offset === $length) {
+                return;
+            }
             if ($written < $size) {
                 $request = min(self::CHUNK_SIZE, $written);
             } elseif ($request < self::CHUNK_SIZE) {
                 $request = min(self::CHUNK_SIZE, $request * 2);
             }
+            $size = min($request, $length - $offset);
+            $chunk = substr($content, $offset, $size);
         }
     }
 }
