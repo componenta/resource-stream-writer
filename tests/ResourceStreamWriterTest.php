@@ -152,6 +152,31 @@ it('retries a positive partial native write after the wrapper stops accepting th
     }
 });
 
+it('preserves accepted bytes and restores the caller handler when a partial native write stalls', function (): void {
+    $scheme = 'componentatestpartialstall';
+    expect(stream_wrapper_register($scheme, ComponentaShortWriteFixture::class))->toBeTrue();
+    ComponentaShortWriteFixture::$data = '';
+    ComponentaShortWriteFixture::$calls = 0;
+    ComponentaShortWriteFixture::$stallAfterPrefix = true;
+    $stream = fopen($scheme . '://fixture', 'wb');
+    $handler = static fn (): bool => true;
+    set_error_handler($handler);
+    try {
+        expect(fn () => ResourceStreamWriter::write($stream, 'abcdef'))
+            ->toThrow(ResourceStreamWriteException::class);
+        expect(ComponentaShortWriteFixture::$data)->toBe('abc');
+        expect(is_resource($stream))->toBeTrue();
+        $previous = set_error_handler(static fn (): bool => true);
+        restore_error_handler();
+        expect($previous)->toBe($handler);
+    } finally {
+        restore_error_handler();
+        fclose($stream);
+        ComponentaShortWriteFixture::$stallAfterPrefix = false;
+        stream_wrapper_unregister($scheme);
+    }
+});
+
 it('reports a native write failure and restores the caller error handler', function (): void {
     if (!file_exists('/dev/full')) {
         $this->markTestSkipped('The operating system does not provide /dev/full.');
@@ -177,6 +202,7 @@ final class ComponentaShortWriteFixture
     public mixed $context;
     public static string $data = '';
     public static int $calls = 0;
+    public static bool $stallAfterPrefix = false;
 
     public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
     {
@@ -186,7 +212,7 @@ final class ComponentaShortWriteFixture
     public function stream_write(string $bytes): int
     {
         ++self::$calls;
-        if (self::$calls === 2) {
+        if (self::$calls === 2 || (self::$stallAfterPrefix && self::$calls > 2)) {
             // PHP's first fwrite() returns the three bytes accepted earlier.
             return 0;
         }

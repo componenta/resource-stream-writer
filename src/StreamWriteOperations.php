@@ -112,19 +112,25 @@ trait StreamWriteOperations
             } catch (Throwable $error) {
                 throw self::writeFailure($error);
             }
-            if ($written === false || $written <= 0 || $written > $size) {
-                throw self::invalidProgress();
-            }
-            $offset += $written;
-            if ($offset === $length) {
-                return;
-            }
-            if ($written < $size) {
+            // A complete request is the common path. Its size is positive
+            // and bounded by the remaining content, so no additional count
+            // validation is required.
+            if ($written === $size) {
+                $offset += $written;
+                if ($offset === $length) {
+                    return;
+                }
+                if ($request < self::CHUNK_SIZE) {
+                    $request = $request >= (self::CHUNK_SIZE >> 1) ? self::CHUNK_SIZE : $request * 2;
+                }
+            } else {
+                if ($written === false || $written <= 0 || $written > $size) {
+                    throw self::invalidProgress();
+                }
+                $offset += $written;
                 // Do not allocate a callable for normal complete writes.
                 $write ??= self::partialWriter($stream);
                 $request = $written > self::CHUNK_SIZE ? self::CHUNK_SIZE : $written;
-            } elseif ($request < self::CHUNK_SIZE) {
-                $request = $request >= (self::CHUNK_SIZE >> 1) ? self::CHUNK_SIZE : $request * 2;
             }
             $chunk = substr($content, $offset, $request);
             $size = strlen($chunk);
