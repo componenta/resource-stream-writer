@@ -30,3 +30,7 @@ jobs:
       - name: PHPBench smoke run
         if: matrix.os == 'ubuntu-latest' && matrix.php == '8.5'
         run: php vendor/bin/phpbench run --revs=1 --iterations=1 --report=aggregate
+      - name: Verify native runtime without development dependencies
+        run: |
+          composer install --no-dev --no-interaction --prefer-dist
+          php tests/fixtures/runtime-native-only.php
