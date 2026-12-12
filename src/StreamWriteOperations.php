@@ -105,15 +105,26 @@ trait StreamWriteOperations
                     if (!is_resource($stream)) {
                         throw new ResourceStreamWriteException('Stream is no longer open.');
                     }
-                    $written = fwrite($stream, $chunk);
+                    // Native false and zero both mean that no bytes were accepted.
+                    $written = (int) fwrite($stream, $chunk);
                 }
             } catch (Throwable $error) {
                 throw self::writeFailure($error);
             }
-            // A complete request is the common path. Its size is positive
-            // and bounded by the remaining content, so no additional count
-            // validation is required.
-            if ($written === $size) {
+            // A short positive write reduces the next request. The transport
+            // count is an integer; reject nonprogress before advancing.
+            if ($written < $size) {
+                if ($written <= 0) {
+                    throw self::invalidProgress();
+                }
+                $offset += $written;
+                $request = $written > self::CHUNK_SIZE ? self::CHUNK_SIZE : $written;
+            } else {
+                // Equality is required: reporting more bytes than offered
+                // is invalid even if the count equals the remaining input.
+                if ($written !== $size) {
+                    throw self::invalidProgress();
+                }
                 $offset += $written;
                 if ($offset === $length) {
                     return;
@@ -121,12 +132,6 @@ trait StreamWriteOperations
                 if ($request < self::CHUNK_SIZE) {
                     $request = $request >= (self::CHUNK_SIZE >> 1) ? self::CHUNK_SIZE : $request * 2;
                 }
-            } else {
-                if ($written === false || $written <= 0 || $written > $size) {
-                    throw self::invalidProgress();
-                }
-                $offset += $written;
-                $request = $written > self::CHUNK_SIZE ? self::CHUNK_SIZE : $written;
             }
             $chunk = substr($content, $offset, $request);
             $size = strlen($chunk);
