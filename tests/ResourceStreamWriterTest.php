@@ -474,6 +474,33 @@ it('restores the current application handler across repeated successful and fail
     }
 });
 
+it('reports a resource closed by a producer without leaking diagnostics', function (): void {
+    $stream = fopen('php://memory', 'w+b');
+    expect(is_resource($stream))->toBeTrue();
+    $handler = static fn (): bool => true;
+    set_error_handler($handler);
+    try {
+        $producer = static function () use ($stream): Generator {
+            yield 'first';
+            expect(ftell($stream))->toBe(5);
+            fclose($stream);
+            yield 'second';
+            throw new LogicException('A failed write must not advance the producer.');
+        };
+        expect(fn () => ResourceStreamWriter::writeChunks($stream, $producer()))
+            ->toThrow(ResourceStreamWriteException::class, 'Stream is no longer open.');
+        $previous = set_error_handler(static fn (): bool => false);
+        restore_error_handler();
+        expect($previous)->toBe($handler);
+        expect(is_resource($stream))->toBeFalse();
+    } finally {
+        restore_error_handler();
+        if (is_resource($stream)) {
+            fclose($stream);
+        }
+    }
+});
+
 it('preserves the diagnostic handler through nested synchronous stream writes', function (): void {
     $scheme = 'componentatestnestedwrite';
     expect(stream_wrapper_register($scheme, ComponentaNestedWriteFixture::class))->toBeTrue();

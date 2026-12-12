@@ -9,7 +9,8 @@
     "require-dev": {
         "pestphp/pest": "^4.0",
         "phpbench/phpbench": "^1.7",
-        "phpstan/phpstan": "^2.1"
+        "phpstan/phpstan": "^2.1",
+        "psr/http-message": "^2.0"
     },
     "autoload": {
         "psr-4": {

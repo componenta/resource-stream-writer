@@ -112,25 +112,6 @@ final class ResourceStreamWriter
         }
     }
 
-    /** @param resource $stream */
-    private static function writePart(mixed $stream, string $content): int|false
-    {
-        // A custom wrapper may close a validated resource.
-        if (!is_resource($stream)) {
-            throw new ResourceStreamWriteException('Stream is no longer open.');
-        }
-        return fwrite($stream, $content);
-    }
-
-    /** @param resource $stream
-     *  @return Closure(string): (int|false)
-     */
-    private static function partialWriter(mixed $stream): Closure
-    {
-        // Keep the open-resource check on every native write.
-        return static fn (string $content): int|false => self::writePart($stream, $content);
-    }
-
     private static function writeFailure(\Throwable $error): \Throwable
     {
         return $error instanceof ErrorException

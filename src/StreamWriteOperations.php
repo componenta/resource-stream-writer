@@ -4,32 +4,22 @@ declare(strict_types=1);
 
 namespace Componenta\Stdlib;
 
-use Closure;
+use Componenta\Stdlib\Exception\ResourceStreamWriteException;
 use InvalidArgumentException;
+use Psr\Http\Message\StreamInterface;
 use Throwable;
 
 /**
- * Shared complete-write algorithms, composed into transport façades.
- * Only the adapter owns transport access, diagnostics and failure types.
+ * Shared complete-write algorithms for native and PSR-7 transports.
+ * Façades validate ownership and capabilities and own diagnostic scopes.
+ * The PSR interface is needed only for development-time analysis here.
  *
  * @internal Shared implementation for the coordinated writer packages.
- * @template TStream
+ * @template TStream of resource|StreamInterface
  */
 trait StreamWriteOperations
 {
     private const int CHUNK_SIZE = 65536;
-
-    /** @param TStream $stream */
-    abstract private static function writePart(mixed $stream, string $content): int|false;
-
-    /**
-     * Bind a raw transport write only after a short write makes it useful.
-     * The bound operation must preserve transport-specific checks.
-     *
-     * @param TStream $stream
-     * @return Closure(string): (int|false)
-     */
-    abstract private static function partialWriter(mixed $stream): Closure;
 
     abstract private static function writeFailure(Throwable $error): Throwable;
 
@@ -84,7 +74,7 @@ trait StreamWriteOperations
      * native path offers the original string, then uses bounded requests
      * if only a prefix was accepted.
      *
-     * @param TStream $stream
+     * @param resource|StreamInterface $stream A stream validated by its façade.
      * @param non-negative-int $length Exact byte length of content.
      */
     private static function writeBytes(mixed $stream, string $content, int $length, bool $direct): void
@@ -104,12 +94,19 @@ trait StreamWriteOperations
         }
 
         $offset = 0;
-        $write = null;
         while (true) {
             try {
-                $written = $write === null
-                    ? self::writePart($stream, $chunk)
-                    : $write($chunk);
+                // Both supported transports have already been validated.
+                // A native wrapper can close the resource between requests;
+                // a closed resource is still not an object.
+                if (is_object($stream)) {
+                    $written = $stream->write($chunk);
+                } else {
+                    if (!is_resource($stream)) {
+                        throw new ResourceStreamWriteException('Stream is no longer open.');
+                    }
+                    $written = fwrite($stream, $chunk);
+                }
             } catch (Throwable $error) {
                 throw self::writeFailure($error);
             }
@@ -129,8 +126,6 @@ trait StreamWriteOperations
                     throw self::invalidProgress();
                 }
                 $offset += $written;
-                // Do not allocate a callable for normal complete writes.
-                $write ??= self::partialWriter($stream);
                 $request = $written > self::CHUNK_SIZE ? self::CHUNK_SIZE : $written;
             }
             $chunk = substr($content, $offset, $request);
