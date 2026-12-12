@@ -427,11 +427,9 @@ it('restores the current application handler across repeated successful and fail
     $scheme = 'componentatestrepeateddiagnostic';
     expect(stream_wrapper_register($scheme, ComponentaMetadataDiagnosticFixture::class))->toBeTrue();
     $stream = fopen('php://memory', 'w+b');
-    $fault = fopen($scheme . '://fixture', 'wb');
     $probe = static fn (): bool => true;
     try {
         expect(is_resource($stream))->toBeTrue();
-        expect(is_resource($fault))->toBeTrue();
         $handlers = [static fn (): bool => true, static fn (): bool => false];
         ComponentaMetadataDiagnosticFixture::$writes = 0;
         foreach ($handlers as $handler) {
@@ -449,11 +447,18 @@ it('restores the current application handler across repeated successful and fail
                 restore_error_handler();
                 expect($previous)->toBe($handler);
 
-                expect(fn () => ResourceStreamWriter::write($fault, 'data'))
-                    ->toThrow(ResourceStreamWriteException::class);
-                $previous = set_error_handler($probe);
-                restore_error_handler();
-                expect($previous)->toBe($handler);
+                // PHP reports the missing stream_eof method once per handle.
+                $fault = fopen($scheme . '://fixture', 'wb');
+                expect(is_resource($fault))->toBeTrue();
+                try {
+                    expect(fn () => ResourceStreamWriter::write($fault, 'data'))
+                        ->toThrow(ResourceStreamWriteException::class);
+                    $previous = set_error_handler($probe);
+                    restore_error_handler();
+                    expect($previous)->toBe($handler);
+                } finally {
+                    fclose($fault);
+                }
             } finally {
                 restore_error_handler();
             }
@@ -462,9 +467,6 @@ it('restores the current application handler across repeated successful and fail
         rewind($stream);
         expect(stream_get_contents($stream))->toBe('abab');
     } finally {
-        if (is_resource($fault)) {
-            fclose($fault);
-        }
         if (is_resource($stream)) {
             fclose($stream);
         }
