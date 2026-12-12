@@ -2,12 +2,12 @@
 
 [English](README.md)
 
-Полная запись двоичных данных в открытые потоки PHP, включая временные. Требуется PHP 8.4+ в пределах PHP 8.x; внешних зависимостей нет.
+Полная запись двоичных данных в открытые потоки PHP, включая временные. Требуется PHP 8.4+ в пределах PHP 8.x; зависимостей времени выполнения нет.
 
 ## Установка
 
 ```sh
-composer require componenta/resource-stream-writer:^1.0
+composer require componenta/resource-stream-writer:^1.1
 ```
 
 ## Использование

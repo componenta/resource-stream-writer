@@ -7,7 +7,7 @@ Complete binary-safe writes to caller-owned PHP stream resources, including temp
 ## Installation
 
 ```sh
-composer require componenta/resource-stream-writer:^1.0
+composer require componenta/resource-stream-writer:^1.1
 ```
 
 ## Quick start
