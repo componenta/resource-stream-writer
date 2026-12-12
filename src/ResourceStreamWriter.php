@@ -17,6 +17,9 @@ final class ResourceStreamWriter
     /** @use StreamWriteOperations<resource> */
     use StreamWriteOperations;
 
+    /** @var (Closure(int, string, string, int): never)|null */
+    private static ?Closure $warningHandler = null;
+
     private function __construct() {}
 
     /**
@@ -148,7 +151,7 @@ final class ResourceStreamWriter
     private static function installWarningHandler(): void
     {
         // The stateless closure retains no stream or caller-specific handler.
-        static $handler = static function (int $severity, string $message, string $file, int $line): never {
+        $handler = self::$warningHandler ??= static function (int $severity, string $message, string $file, int $line): never {
             throw new ErrorException($message, 0, $severity, $file, $line);
         };
         set_error_handler($handler, E_WARNING | E_NOTICE);
