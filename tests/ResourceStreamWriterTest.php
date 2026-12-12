@@ -423,6 +423,55 @@ it('never leaves its native diagnostic handler installed while advancing a produ
 });
 
 
+it('restores the current application handler across repeated successful and failed writes', function (): void {
+    $scheme = 'componentatestrepeateddiagnostic';
+    expect(stream_wrapper_register($scheme, ComponentaMetadataDiagnosticFixture::class))->toBeTrue();
+    $stream = fopen('php://memory', 'w+b');
+    $fault = fopen($scheme . '://fixture', 'wb');
+    $probe = static fn (): bool => true;
+    try {
+        expect(is_resource($stream))->toBeTrue();
+        expect(is_resource($fault))->toBeTrue();
+        $handlers = [static fn (): bool => true, static fn (): bool => false];
+        ComponentaMetadataDiagnosticFixture::$writes = 0;
+        foreach ($handlers as $handler) {
+            set_error_handler($handler);
+            try {
+                ResourceStreamWriter::writeChunks($stream, (static function () use ($handler, $probe): Generator {
+                    foreach (['a', '', 'b'] as $chunk) {
+                        $previous = set_error_handler($probe);
+                        restore_error_handler();
+                        expect($previous)->toBe($handler);
+                        yield $chunk;
+                    }
+                })());
+                $previous = set_error_handler($probe);
+                restore_error_handler();
+                expect($previous)->toBe($handler);
+
+                expect(fn () => ResourceStreamWriter::write($fault, 'data'))
+                    ->toThrow(ResourceStreamWriteException::class);
+                $previous = set_error_handler($probe);
+                restore_error_handler();
+                expect($previous)->toBe($handler);
+            } finally {
+                restore_error_handler();
+            }
+        }
+        expect(ComponentaMetadataDiagnosticFixture::$writes)->toBe(0);
+        rewind($stream);
+        expect(stream_get_contents($stream))->toBe('abab');
+    } finally {
+        if (is_resource($fault)) {
+            fclose($fault);
+        }
+        if (is_resource($stream)) {
+            fclose($stream);
+        }
+        stream_wrapper_unregister($scheme);
+    }
+});
+
 it('preserves the diagnostic handler through nested synchronous stream writes', function (): void {
     $scheme = 'componentatestnestedwrite';
     expect(stream_wrapper_register($scheme, ComponentaNestedWriteFixture::class))->toBeTrue();
