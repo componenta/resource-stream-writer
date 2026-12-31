@@ -9,6 +9,9 @@ use InvalidArgumentException;
 use Psr\Http\Message\StreamInterface;
 use Throwable;
 
+use function min;
+use function substr;
+
 /**
  * Shared complete-write algorithms for native and PSR-7 transports.
  * Façades validate ownership and capabilities and own diagnostic scopes.
@@ -50,12 +53,15 @@ trait StreamWriteOperations
      */
     private static function writeChunkSequence(mixed $stream, iterable $chunks, ?int $maxBytes, bool $direct): void
     {
-        // The integer remainder is used only when a byte budget is active.
-        $remaining = $maxBytes ?? 0;
+        $remaining = $maxBytes;
         foreach ($chunks as $chunk) {
             if (!is_string($chunk)) {
                 throw new InvalidArgumentException('Every chunk must be a string.');
             }
+            if ($chunk === '') {
+                continue;
+            }
+
             $size = strlen($chunk);
             if ($maxBytes !== null) {
                 if ($size > $remaining) {
@@ -63,9 +69,7 @@ trait StreamWriteOperations
                 }
                 $remaining -= $size;
             }
-            if ($size !== 0) {
-                self::writeChunk($stream, $chunk, $size, $direct);
-            }
+            self::writeChunk($stream, $chunk, $size, $direct);
         }
     }
 
@@ -79,22 +83,18 @@ trait StreamWriteOperations
      */
     private static function writeBytes(mixed $stream, string $content, int $length, bool $direct): void
     {
-        if ($length === 0) {
-            return;
-        }
         // Reuse the measured length and the complete first request.
         if ($direct || $length <= self::CHUNK_SIZE) {
             $chunk = $content;
             $size = $length;
-            $request = $length;
         } else {
-            $request = self::CHUNK_SIZE;
-            $size = $request;
-            $chunk = substr($content, 0, $request);
+            $size = self::CHUNK_SIZE;
+            $chunk = substr($content, 0, $size);
         }
 
         $offset = 0;
-        while (true) {
+        // An empty input is valid and needs no transport call.
+        while ($size > 0) {
             try {
                 // Both supported transports have already been validated.
                 // A native wrapper can close the resource between requests;
@@ -118,15 +118,15 @@ trait StreamWriteOperations
                 if ($offset === $length) {
                     return;
                 }
-                if ($request < self::CHUNK_SIZE) {
-                    $request = $request >= (self::CHUNK_SIZE >> 1) ? self::CHUNK_SIZE : $request * 2;
-                }
+                // A full direct write already returned. All other complete
+                // requests are bounded, so doubling cannot overflow.
+                $request = min(self::CHUNK_SIZE, $size * 2);
             } else {
                 if ($written === false || $written <= 0 || $written > $size) {
                     throw self::invalidProgress();
                 }
                 $offset += $written;
-                $request = $written > self::CHUNK_SIZE ? self::CHUNK_SIZE : $written;
+                $request = min(self::CHUNK_SIZE, $written);
             }
             $chunk = substr($content, $offset, $request);
             $size = strlen($chunk);

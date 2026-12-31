@@ -23,7 +23,8 @@ jobs:
       - name: Measure full-source mutation score
         if: runner.os == 'Linux' && matrix.php == '8.5'
         timeout-minutes: 20
-        run: php vendor/bin/pest --mutate --everything --parallel --processes=2 --min=90
+        # Pest forwards --processes to individual PHPUnit runs, which reject it before running tests.
+        run: php vendor/bin/pest --mutate --everything --parallel --no-cache --min=90
       - name: Comparative PHPBench run
         if: matrix.os == 'ubuntu-latest' && matrix.php == '8.4'
         run: php vendor/bin/phpbench run --revs=20 --iterations=5 --report=aggregate

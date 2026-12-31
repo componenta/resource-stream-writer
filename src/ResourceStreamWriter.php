@@ -11,6 +11,8 @@ use Closure;
 use ErrorException;
 use InvalidArgumentException;
 
+use function in_array;
+
 /** Complete writes to caller-owned PHP stream resources. */
 final class ResourceStreamWriter
 {

@@ -36,7 +36,24 @@ it('rejects the entire overflowing chunk and retains earlier writes', function (
     $stream = fopen('php://temp', 'w+b');
     try {
         expect(fn () => ResourceStreamWriter::writeChunks($stream, ['abc', 'de'], 4))
-            ->toThrow(ResourceStreamWriteLimitException::class);
+            ->toThrow(function (ResourceStreamWriteLimitException $error): void {
+                expect($error->maxBytes)->toBe(4)
+                    ->and($error->getMessage())->toBe('Write exceeds the limit of 4 bytes.');
+            });
+        rewind($stream);
+        expect(stream_get_contents($stream))->toBe('abc');
+    } finally {
+        fclose($stream);
+    }
+});
+
+it('leaves both the contents and the cursor intact on an empty write', function (): void {
+    $stream = fopen('php://memory', 'w+b');
+    try {
+        fwrite($stream, 'abc');
+        fseek($stream, 1);
+        ResourceStreamWriter::write($stream, '');
+        expect(ftell($stream))->toBe(1);
         rewind($stream);
         expect(stream_get_contents($stream))->toBe('abc');
     } finally {
@@ -269,26 +286,19 @@ it('rejects unavailable native write capabilities before accepting any bytes', f
     if (!function_exists('proc_open')) {
         $this->markTestSkipped('Child processes are unavailable.');
     }
-    $script = <<<'PHP'
-        require $argv[1];
-        $stream = fopen('php://memory', 'w+b');
-        if (function_exists($argv[2])) {
-            exit(3);
-        }
-        try {
-            \Componenta\Stdlib\ResourceStreamWriter::write($stream, 'wrong');
-        } catch (\Componenta\Stdlib\Exception\ResourceStreamWriteException) {
-            rewind($stream);
-            if (stream_get_contents($stream) !== '') {
-                exit(4);
-            }
-            echo "unavailable\n";
-            exit(0);
-        }
-        exit(5);
-        PHP;
+    // Check the positive control with the same writer and input before
+    // starting PHP with just one native function disabled.
+    $control = fopen('php://memory', 'w+b');
+    try {
+        ResourceStreamWriter::write($control, 'wrong');
+        rewind($control);
+        expect(stream_get_contents($control))->toBe('wrong');
+    } finally {
+        fclose($control);
+    }
+
     $process = proc_open(
-        [PHP_BINARY, '-d', 'disable_functions=' . $function, '-r', $script, '--', dirname(__DIR__) . '/vendor/autoload.php', $function],
+        [PHP_BINARY, '-d', 'disable_functions=' . $function, __DIR__ . '/fixtures/unavailable.php', $function],
         [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
         $pipes,
     );
@@ -353,7 +363,8 @@ it('translates metadata warnings without writing and restores the caller handler
             ResourceStreamWriter::write($stream, 'data');
             $this->fail('Expected a metadata diagnostic.');
         } catch (ResourceStreamWriteException $error) {
-            expect($error->getPrevious())->toBeInstanceOf(ErrorException::class);
+            expect($error->getPrevious())->toBeInstanceOf(ErrorException::class)
+                ->and($error->getPrevious()->getCode())->toBe(0);
         }
         expect(ComponentaMetadataDiagnosticFixture::$writes)->toBe(0);
         $previous = set_error_handler(static fn (): bool => true);
@@ -564,14 +575,14 @@ final class ComponentaNestedWriteFixture
 }
 
 
-it('preserves binary bytes across many variable short native writes', function (): void {
+it('preserves binary bytes across many variable short native writes', function (int $repetitions): void {
     $scheme = 'componentatestadaptiveshortwrite';
     expect(stream_wrapper_register($scheme, ComponentaAdaptiveShortWriteFixture::class))->toBeTrue();
     $stream = fopen($scheme . '://fixture', 'wb');
     try {
         ComponentaAdaptiveShortWriteFixture::$data = '';
         ComponentaAdaptiveShortWriteFixture::$calls = 0;
-        $payload = str_repeat("\0\xffabc", 15000);
+        $payload = str_repeat("\0\xffabc", $repetitions);
         ResourceStreamWriter::write($stream, $payload);
         expect(ComponentaAdaptiveShortWriteFixture::$data)->toBe($payload);
         expect(is_resource($stream))->toBeTrue();
@@ -579,7 +590,7 @@ it('preserves binary bytes across many variable short native writes', function (
         fclose($stream);
         stream_wrapper_unregister($scheme);
     }
-});
+})->with(['small writes' => 15000, 'recovered stream' => 60000]);
 
 final class ComponentaAdaptiveShortWriteFixture
 {
@@ -606,7 +617,11 @@ final class ComponentaAdaptiveShortWriteFixture
         if (self::$calls % 2 === 0) {
             return 0;
         }
-        $limit = self::$calls < 1000 ? 17 : 4096;
+        $limit = match (true) {
+            self::$calls < 1000 => 17,
+            self::$calls < 1080 => 4096,
+            default => strlen($bytes),
+        };
         $accepted = min(strlen($bytes), $limit);
         self::$data .= substr($bytes, 0, $accepted);
         // A complete wrapper write ends the current native request without
